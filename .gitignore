@@ -6,3 +6,6 @@ coverage/
 *.log
 .env*
 !.env.example
+ml_engine/__pycache__/
+data/infraguard.db-shm
+data/infraguard.db-wal

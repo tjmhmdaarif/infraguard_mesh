@@ -77,6 +77,7 @@ import {
   verifyNotificationDispatchAccess,
   verifyNotificationGuardAdminAccess,
 } from './server/notificationAuthGuard.ts';
+import { registerMlRoutes, startMlService } from './server/ml.ts';
 import {
   getSyncManifest,
   readSyncedFile,
@@ -1439,11 +1440,13 @@ async function buildExpressApp(): Promise<express.Express> {
       return res.status(400).json({ error: 'Broker URL must start with mqtt://, mqtts://, ws://, or wss://' });
     }
     updateRoutingSettings({ mqtt_broker_url: brokerUrl, mqtt_topic: topic });
-    const status = connectMqttBridge(brokerUrl, topic);
-    res.json({ mqtt_status: status });
-  });
+        const status = connectMqttBridge(brokerUrl, topic);
+        res.json({ mqtt_status: status });
+      });
 
-  const isVercel = ['1', 'true', 'yes'].includes((process.env.VERCEL || '').trim().toLowerCase());
+      registerMlRoutes(app);
+
+      const isVercel = ['1', 'true', 'yes'].includes((process.env.VERCEL || '').trim().toLowerCase());
 
   // Periodic SLA escalation & retry queue check every 30s (standalone server only)
   if (!isVercel) {
@@ -1520,18 +1523,24 @@ const isMainModule = Boolean(
 const isVercelDeployment = ['1', 'true', 'yes'].includes((process.env.VERCEL || '').trim().toLowerCase());
 
 if (isMainModule && !isVercelDeployment) {
-  createApp()
-    .then((app) => {
-      const PORT =
-        process.env.NGINX_PORT && process.env.PORT === process.env.NGINX_PORT
-          ? Number(process.env.DEFAULT_APP_PORT) || 3000
-          : Number(process.env.PORT) || 3000;
-      app.listen(PORT, '0.0.0.0', () => {
-        console.log(`InfraGuard full-stack server running on http://0.0.0.0:${PORT}`);
-      });
-    })
+  startMlService()
     .catch((err) => {
-      console.error('Failed to start InfraGuard server:', err);
-      process.exit(1);
+      console.warn('[ml] service start failed:', err);
+    })
+    .finally(() => {
+      createApp()
+        .then((app) => {
+          const PORT =
+            process.env.NGINX_PORT && process.env.PORT === process.env.NGINX_PORT
+              ? Number(process.env.DEFAULT_APP_PORT) || 3000
+              : Number(process.env.PORT) || 3000;
+          app.listen(PORT, '0.0.0.0', () => {
+            console.log(`InfraGuard full-stack server running on http://0.0.0.0:${PORT}`);
+          });
+        })
+        .catch((err) => {
+          console.error('Failed to start InfraGuard server:', err);
+          process.exit(1);
+        });
     });
 }

@@ -4,7 +4,8 @@ import {
   AlertTriangle,
   BarChart3,
   Box,
-  Cpu,
+    Brain,
+    Cpu,
   GitBranch,
   Home,
   Layers,
@@ -25,6 +26,7 @@ import { EmergencyBanner } from './components/EmergencyBanner';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LandingView } from './components/LandingView';
 import { LiveMonitoringAndSensorsView } from './components/LiveMonitoringAndSensorsView';
+import { MlModelsView } from './components/MlModelsView';
 import { MeshNetworkView } from './components/MeshNetworkView';
 import { OverviewAndTwinView } from './components/OverviewAndTwinView';
 import { ScenariosAndComplianceView } from './components/ScenariosAndComplianceView';
@@ -63,6 +65,7 @@ const NAV_ITEMS: Array<{ id: NavView; label: string; icon: React.ComponentType<{
   { id: 'analytics', label: 'Analytics', icon: BarChart3 },
   { id: 'scenarios', label: 'Scenarios', icon: Workflow },
   { id: 'bridge-models', label: 'Bridge Models', icon: Layers },
+  { id: 'ml-models', label: 'ML Models', icon: Brain },
   { id: 'alerts', label: 'Alerts', icon: AlertTriangle },
   { id: 'mesh-network', label: 'Mesh Network', icon: Network },
   { id: 'data-flow', label: 'Data Flow', icon: GitBranch },
@@ -1512,6 +1515,8 @@ export default function App() {
             />
           )}
 
+          {activeView === 'ml-models' && <MlModelsView />}
+
           {activeView === 'scenarios' && (
             <ScenariosAndComplianceView
               scenarios={scenarios}
@@ -1557,22 +1562,7 @@ export default function App() {
           )}
 
           {activeView === 'mesh-network' && (
-            <MeshNetworkView
-              bridge={selectedBridge}
-              sensors={sensors}
-              snapshot={meshSnapshot}
-              darkMode={darkMode}
-              busy={meshBusy}
-              onSetBaseStation={handleMeshSetBaseStation}
-              onSetSubMaster={handleMeshSetSubMaster}
-              onSetWeatherAuto={handleMeshSetWeatherAuto}
-              onSendTestPacket={handleMeshSendTestPacket}
-              onRefresh={handleRefreshMesh}
-              onOpen3DTwin={() => {
-                useTwinStore.getState().setShowMeshNetwork(true);
-                setActiveView('digital-twin');
-              }}
-            />
+            <MeshNetworkView />
           )}
 
           {(activeView === 'data-flow' || activeView === 'hardware') && (
