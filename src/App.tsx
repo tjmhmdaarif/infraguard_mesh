@@ -1562,8 +1562,8 @@ export default function App() {
           )}
 
           {activeView === 'mesh-network' && (
-            <MeshNetworkView />
-          )}
+                      <MeshNetworkView meshSnapshot={meshSnapshot} />
+                    )}
 
           {(activeView === 'data-flow' || activeView === 'hardware') && (
             <DataFlowAndHardwareView

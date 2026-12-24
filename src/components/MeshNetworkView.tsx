@@ -7,44 +7,119 @@ import {
   ShieldCheck,
   Wifi,
 } from 'lucide-react';
-import type { MeshSnapshot, MeshNodeRecord } from '../types/infraguard';
+import type { MeshPacketRecord, MeshSnapshot, MeshNodeRecord } from '../types/infraguard';
 
 const fmt = (value: unknown, digits = 1) => {
   const n = Number(value);
   return Number.isFinite(n) ? n.toFixed(digits) : '—';
 };
 
-export const MeshNetworkView: React.FC = () => {
-  const [snapshot, setSnapshot] = useState<MeshSnapshot | null>(null);
+type Point2D = { x: number; y: number };
+
+const project3D = (p: [number, number, number]): Point2D => ({
+  x: (p[0] - p[2]) * 0.82,
+  y: p[1] + (p[0] + p[2]) * 0.22,
+});
+
+type MeshNetworkViewProps = {
+  meshSnapshot?: MeshSnapshot | null;
+};
+
+const pathPointsFor = (
+  packet: MeshPacketRecord,
+  nodePositions: Map<string, Point2D>,
+): Point2D[] => {
+  let ids = packet.hop_path;
+  if (packet.delivery_status === 'BUFFERED' && packet.buffered_by_node_id) {
+    const idx = packet.hop_path.indexOf(packet.buffered_by_node_id);
+    if (idx >= 0) ids = packet.hop_path.slice(0, idx + 1);
+  }
+  return ids
+    .map((id) => nodePositions.get(id))
+    .filter((p): p is Point2D => Boolean(p));
+};
+
+export const MeshNetworkView: React.FC<MeshNetworkViewProps> = ({ meshSnapshot: externalSnapshot }) => {
+  const [fallbackSnapshot, setFallbackSnapshot] = useState<MeshSnapshot | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
+  const snapshot = externalSnapshot ?? fallbackSnapshot;
+
   useEffect(() => {
+    if (externalSnapshot) {
+      setLoading(false);
+      return;
+    }
+
     let alive = true;
-    fetch('/api/mesh/state', { cache: 'no-store' })
-      .then((response) => {
+    const load = async () => {
+      try {
+        const response = await fetch('/api/mesh/state', { cache: 'no-store' });
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        return response.json() as Promise<MeshSnapshot>;
-      })
-      .then((data) => {
-        if (alive) setSnapshot(data);
-      })
-      .catch((err) => {
+        const data = (await response.json()) as MeshSnapshot;
+        if (alive) {
+          setFallbackSnapshot(data);
+          setError(null);
+        }
+      } catch (err) {
         if (alive) setError((err as Error)?.message || String(err));
-      })
-      .finally(() => {
+      } finally {
         if (alive) setLoading(false);
-      });
+      }
+    };
+
+    void load();
+    const timer = window.setInterval(() => void load(), 5000);
     return () => {
       alive = false;
+      window.clearInterval(timer);
     };
-  }, []);
+  }, [externalSnapshot]);
 
   const online = snapshot?.nodes.filter((node) => node.online) || [];
   const offline = (snapshot?.nodes || []).filter((node) => !node.online);
   const base = snapshot?.nodes.find((node) => node.is_base_station) || null;
   const master = snapshot?.nodes.find((node) => node.role === 'MASTER') || null;
   const recentPackets = snapshot?.packets || [];
+  const recentFlow = [...recentPackets]
+    .slice()
+    .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))
+    .slice(0, 8);
+
+  const nodePositions = new Map<string, Point2D>(
+    (snapshot?.nodes || []).map((node) => [node.node_id, project3D(node.position_3d)]),
+  );
+
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const p of nodePositions.values()) {
+    minX = Math.min(minX, p.x);
+    maxX = Math.max(maxX, p.x);
+    minY = Math.min(minY, p.y);
+    maxY = Math.max(maxY, p.y);
+  }
+  if (!Number.isFinite(minX)) {
+    minX = 0;
+    maxX = 1;
+    minY = 0;
+    maxY = 1;
+  }
+
+  const toSvg = (p: Point2D): Point2D => ({
+    x: 48 + ((p.x - minX) / (maxX - minX || 1)) * 804,
+    y: 44 + ((p.y - minY) / (maxY - minY || 1)) * 396,
+  });
+
+  const nodeSvg = new Map<string, Point2D>();
+  for (const [id, p] of nodePositions.entries()) nodeSvg.set(id, toSvg(p));
+
+  const flowPaths = recentFlow
+    .map((packet) => ({ packet, points: pathPointsFor(packet, nodeSvg) }))
+    .filter((entry) => entry.points.length >= 2)
+    .map((entry, index) => ({ ...entry, index }));
 
   return (
     <div className="space-y-4">
@@ -92,6 +167,121 @@ export const MeshNetworkView: React.FC = () => {
         <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3">
           <div className="text-[11px] text-slate-500 dark:text-slate-400">Buffered</div>
           <div className="mt-1 text-lg font-semibold text-slate-900 dark:text-slate-100">{snapshot?.state.buffered_count ?? 0}</div>
+        </div>
+      </div>
+
+      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Radio className="w-4 h-4 text-sky-500" />
+            <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">Live packet flow</div>
+          </div>
+          <div className="text-[11px] text-slate-500 dark:text-slate-400">
+            {snapshot?.state.mode || '—'} · {snapshot?.state.buffered_count ?? 0} buffered
+          </div>
+        </div>
+
+        <div className="mt-3 grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_240px] gap-4 items-stretch">
+          <svg
+            viewBox="0 0 900 480"
+            role="img"
+            aria-label="Animated LoRa mesh packet flow"
+            className="h-auto w-full rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/40"
+          >
+            {flowPaths.map(({ packet, points, index }) => {
+              const d = points.map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+              const color = packet.delivery_status === 'BUFFERED'
+                ? '#f59e0b'
+                : packet.delivery_status === 'DROPPED'
+                  ? '#ef4444'
+                  : '#38bdf8';
+              return (
+                <g key={packet.packet_id}>
+                  {points.slice(1).map((p, i) => (
+                    <line
+                      key={`${packet.packet_id}-${i}`}
+                      x1={points[i].x}
+                      y1={points[i].y}
+                      x2={p.x}
+                      y2={p.y}
+                      stroke={color}
+                      strokeWidth={packet.delivery_status === 'BUFFERED' ? 1.5 : 2}
+                      strokeOpacity={packet.delivery_status === 'BUFFERED' ? 0.5 : 0.35}
+                      strokeDasharray={packet.delivery_status === 'BUFFERED' ? '4 4' : undefined}
+                    />
+                  ))}
+                  <circle r="4.5" fill={color} opacity="0.95">
+                    <animateMotion
+                      path={d}
+                      dur={`${2.8 + (index % 4) * 0.55}s`}
+                      begin={`${(index % 6) * 0.65}s`}
+                      repeatCount="indefinite"
+                    />
+                  </circle>
+                </g>
+              );
+            })}
+
+            {(snapshot?.nodes || []).map((node) => {
+              const p = nodeSvg.get(node.node_id);
+              if (!p) return null;
+              const isBase = node.is_base_station;
+              const isMaster = node.role === 'MASTER';
+              const color = !node.online ? '#ef4444' : isBase || isMaster ? '#0ea5e9' : '#22c55e';
+              return (
+                <g key={node.node_id}>
+                  <circle
+                    cx={p.x}
+                    cy={p.y}
+                    r={isBase || isMaster ? 9 : 7}
+                    fill={color}
+                    fillOpacity={node.online ? 0.95 : 0.25}
+                    stroke={color}
+                    strokeWidth={2}
+                  />
+                  <text
+                    x={p.x}
+                    y={p.y + (isBase || isMaster ? 20 : 17)}
+                    textAnchor="middle"
+                    fontSize="11"
+                    fontWeight="600"
+                    fill="#0f172a"
+                    stroke="#f8fafc"
+                    strokeWidth="3"
+                    paintOrder="stroke"
+                    style={{ pointerEvents: 'none' }}
+                  >
+                    {node.short_label || node.node_id}
+                  </text>
+                </g>
+              );
+            })}
+          </svg>
+
+          <div className="space-y-2 text-[11px] text-slate-600 dark:text-slate-400">
+            <div className="rounded-lg border border-slate-200 dark:border-slate-800 p-3">
+              <div className="font-semibold text-slate-900 dark:text-slate-100">Flow legend</div>
+              <div className="mt-2 space-y-1.5">
+                <div><span className="text-sky-500">●</span> verified / in-flight path</div>
+                <div><span className="text-amber-500">●</span> buffered at a node</div>
+                <div><span className="text-rose-500">●</span> dropped packet</div>
+              </div>
+            </div>
+            <div className="rounded-lg border border-slate-200 dark:border-slate-800 p-3">
+              <div className="font-semibold text-slate-900 dark:text-slate-100">Recent hops</div>
+              <div className="mt-2 space-y-1 font-mono">
+                {flowPaths.slice(0, 4).map(({ packet }) => (
+                  <div key={packet.packet_id} className="truncate">
+                    {packet.origin_node_id} → {packet.hop_path[packet.hop_path.length - 1]}
+                  </div>
+                ))}
+                {flowPaths.length === 0 && <div>No recent packet paths.</div>}
+              </div>
+            </div>
+            <div className="text-[10px] text-slate-500 dark:text-slate-400">
+              Animated from the live mesh snapshot. Buffers show the hop to the buffering node.
+            </div>
+          </div>
         </div>
       </div>
 
